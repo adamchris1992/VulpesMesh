@@ -1,6 +1,7 @@
 import ARKit
 import Foundation
 import RealityKit
+import SwiftUI
 
 /// Hardware and OS capability snapshot for photogrammetry and LiDAR scanning.
 public struct DeviceCapabilities: Equatable, Sendable {

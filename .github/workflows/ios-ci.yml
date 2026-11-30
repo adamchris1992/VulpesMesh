@@ -32,17 +32,20 @@ jobs:
       - name: Resolve Simulator
         id: sim
         run: |
-          SIM_ID=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh 2>/dev/null | python3 -c "
+          DEST=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh 2>&1 | python3 -c "
           import re, sys
           for line in sys.stdin:
               if 'platform:iOS Simulator' in line and 'iPhone' in line:
                   m = re.search(r'id:([^,}]+)', line)
                   if m:
-                      print(m.group(1).strip())
+                      print('platform=iOS Simulator,id=' + m.group(1).strip())
                       sys.exit(0)
           ")
-          echo "Using Simulator: $SIM_ID"
-          echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
+          if [ -z "$DEST" ]; then
+            DEST="platform=iOS Simulator,name=iPhone 16"
+          fi
+          echo "Using destination: $DEST"
+          echo "dest=$DEST" >> "$GITHUB_OUTPUT"
 
       - name: Build for testing (Simulator)
         run: |
@@ -50,7 +53,7 @@ jobs:
           xcodebuild build-for-testing \
             -project VulpesMesh.xcodeproj \
             -scheme VulpesMesh \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }},arch=arm64" \
+            -destination "${{ steps.sim.outputs.dest }}" \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | xcbeautify --renderer github-actions
 
@@ -60,7 +63,7 @@ jobs:
           xcodebuild test-without-building \
             -project VulpesMesh.xcodeproj \
             -scheme VulpesMesh \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }},arch=arm64" \
+            -destination "${{ steps.sim.outputs.dest }}" \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | xcbeautify --renderer github-actions
 
