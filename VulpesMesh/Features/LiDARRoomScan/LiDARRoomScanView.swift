@@ -9,6 +9,7 @@ public struct LiDARRoomScanView: View {
 
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var savedProject: ScanProject?
 
     public init(store: ProjectStore) {
         self.store = store
@@ -46,6 +47,20 @@ public struct LiDARRoomScanView: View {
                 Button("OK") { errorMessage = nil }
             } message: {
                 Text(errorMessage ?? "")
+            }
+            .sheet(item: $savedProject, onDismiss: {
+                dismiss()
+            }) { project in
+                NavigationStack {
+                    MeshViewerView(project: project, store: store)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") {
+                                    savedProject = nil
+                                }
+                            }
+                        }
+                }
             }
         }
     }
@@ -106,25 +121,38 @@ public struct LiDARRoomScanView: View {
 
     private var controlsBar: some View {
         HStack(spacing: 16) {
-            Button {
-                saveScan()
-            } label: {
-                if isSaving {
-                    ProgressView()
-                        .tint(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 14)
-                        .background(Color.accentColor, in: Capsule())
-                } else {
-                    Label("Save Room Mesh", systemImage: "checkmark.circle.fill")
+            if !manager.isScanning && manager.triangleCount == 0 {
+                Button {
+                    manager.startScanning()
+                } label: {
+                    Label("Start Scanning", systemImage: "record.circle")
                         .font(.headline)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 14)
-                        .background(manager.triangleCount > 0 ? Color.accentColor : Color.gray, in: Capsule())
+                        .background(Color.accentColor, in: Capsule())
                         .foregroundStyle(.white)
                 }
+            } else {
+                Button {
+                    saveScan()
+                } label: {
+                    if isSaving {
+                        ProgressView()
+                            .tint(.white)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 14)
+                            .background(Color.accentColor, in: Capsule())
+                    } else {
+                        Label("Save Room Mesh", systemImage: "checkmark.circle.fill")
+                            .font(.headline)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 14)
+                            .background(manager.triangleCount > 0 ? Color.accentColor : Color.gray, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+                .disabled(manager.triangleCount == 0 || isSaving)
             }
-            .disabled(manager.triangleCount == 0 || isSaving)
         }
         .padding(.top, 8)
     }
@@ -162,6 +190,7 @@ public struct LiDARRoomScanView: View {
     private func saveScan() {
         isSaving = true
         manager.stopScanning()
+        var createdProject: ScanProject?
         do {
             let formatter = DateFormatter()
             formatter.dateFormat = "MMM d, HH:mm"
@@ -170,6 +199,7 @@ public struct LiDARRoomScanView: View {
                 mode: .lidarRoom,
                 detail: .full
             )
+            createdProject = project
             let modelFile = "model.\(MeshExportService.preferredModelExtension)"
             let dest = store.projectDirectory(for: project.id).appendingPathComponent(modelFile)
             let stats = try manager.saveCapturedMesh(to: dest)
@@ -177,8 +207,12 @@ public struct LiDARRoomScanView: View {
             project.status = .completed
             project.stats = stats
             store.update(project)
-            dismiss()
+            isSaving = false
+            savedProject = project
         } catch {
+            if let createdProject {
+                store.delete(createdProject)
+            }
             errorMessage = error.localizedDescription
             isSaving = false
         }
@@ -191,7 +225,7 @@ private struct LiDARARViewContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ARView {
         let arView = ARView(frame: .zero)
-        manager.startScanning(in: arView)
+        manager.prepareCameraPreview(in: arView)
         return arView
     }
 

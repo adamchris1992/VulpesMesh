@@ -21,13 +21,27 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
         super.init()
     }
 
-    public func startScanning(in arView: ARView) {
+    public func prepareCameraPreview(in arView: ARView) {
         self.arView = arView
-
         #if targetEnvironment(simulator)
         statusMessage = "LiDAR SceneReconstruction requires a physical LiDAR device."
         isScanning = false
         #else
+        arView.session.delegate = self
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal, .vertical]
+        arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
+        isScanning = false
+        statusMessage = "Tap Start Scanning when ready"
+        #endif
+    }
+
+    public func startScanning() {
+        #if targetEnvironment(simulator)
+        statusMessage = "LiDAR SceneReconstruction requires a physical LiDAR device."
+        isScanning = false
+        #else
+        guard let arView else { return }
         arView.session.delegate = self
         guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) ||
               ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) else {
@@ -80,11 +94,24 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
 
     /// Exports all captured ARMeshAnchors into a unified USDZ/OBJ file using ModelIO.
     public func saveCapturedMesh(to outputURL: URL) throws -> MeshStats {
+        guard !anchors.isEmpty else {
+            throw MeshExportError.emptyAsset
+        }
+
         let allocator = MDLMeshBufferDataAllocator()
         let asset = MDLAsset(bufferAllocator: allocator)
 
+        let scattering = MDLScatteringFunction()
+        let defaultMaterial = MDLMaterial(name: "RoomClay", scatteringFunction: scattering)
+        let baseColor = MDLMaterialProperty(
+            name: "baseColor",
+            semantic: .baseColor,
+            color: CGColor(red: 0.82, green: 0.84, blue: 0.88, alpha: 1.0)
+        )
+        defaultMaterial.setProperty(baseColor)
+
         for anchor in anchors.values {
-            if let mdlMesh = makeMDLMesh(from: anchor, allocator: allocator) {
+            if let mdlMesh = makeMDLMesh(from: anchor, allocator: allocator, material: defaultMaterial) {
                 asset.add(mdlMesh)
             }
         }
@@ -152,7 +179,8 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
 
     private func makeMDLMesh(
         from anchor: ARMeshAnchor,
-        allocator: MDLMeshBufferDataAllocator
+        allocator: MDLMeshBufferDataAllocator,
+        material: MDLMaterial
     ) -> MDLMesh? {
         let geometry = anchor.geometry
         let vertCount = geometry.vertices.count
@@ -187,7 +215,7 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
             indexCount: faceCount * geometry.faces.indexCountPerPrimitive,
             indexType: indexType,
             geometryType: .triangles,
-            material: nil
+            material: material
         )
 
         let descriptor = MDLVertexDescriptor()
@@ -199,11 +227,13 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
         )
         descriptor.layouts[0] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.stride)
 
-        return MDLMesh(
+        let mesh = MDLMesh(
             vertexBuffer: vertexBuffer,
             vertexCount: vertCount,
             descriptor: descriptor,
             submeshes: [submesh]
         )
+        mesh.addNormals(withAttributeNamed: MDLVertexAttributeNormal, creaseThreshold: 0.5)
+        return mesh
     }
 }
