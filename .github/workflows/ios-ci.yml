@@ -78,6 +78,7 @@ jobs:
             -scheme VulpesMesh \
             -destination "generic/platform=iOS" \
             -derivedDataPath DerivedDataDevice \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | xcbeautify --renderer github-actions
 
       - name: Package unsigned IPA
