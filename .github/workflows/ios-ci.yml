@@ -32,17 +32,19 @@ jobs:
       - name: Resolve Simulator
         id: sim
         run: |
-          DEST=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh 2>&1 | python3 -c "
-          import re, sys
-          for line in sys.stdin:
-              if 'platform:iOS Simulator' in line and 'iPhone' in line:
-                  m = re.search(r'id:([^,}]+)', line)
-                  if m:
-                      print('platform=iOS Simulator,id=' + m.group(1).strip())
-                      sys.exit(0)
+          DEST=$(python3 -c "
+          import json, subprocess
+          runtimes = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'runtimes', 'available', '-j']))['runtimes']
+          ios_ids = [r['identifier'] for r in runtimes if r.get('isAvailable') and 'iOS' in r.get('identifier', '')]
+          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          for rt in reversed(ios_ids):
+              for d in devices.get(rt, []):
+                  if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
+                      print('platform=iOS Simulator,id=' + d['udid'])
+                      raise SystemExit(0)
           ")
           if [ -z "$DEST" ]; then
-            DEST="platform=iOS Simulator,name=iPhone 16"
+            DEST="generic/platform=iOS Simulator"
           fi
           echo "Using destination: $DEST"
           echo "dest=$DEST" >> "$GITHUB_OUTPUT"
