@@ -54,6 +54,10 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
+    scheme:
+      testTargets:
+        - VulpesMeshTests
+      gatherCoverageData: true
 
   VulpesMeshTests:
     type: bundle.unit-test
