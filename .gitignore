@@ -5,3 +5,5 @@ DerivedData/
 build/
 .DS_Store
 xcuserdata/
+
+conversation_history.txt
