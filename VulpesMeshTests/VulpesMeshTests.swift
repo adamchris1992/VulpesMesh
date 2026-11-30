@@ -1,3 +1,4 @@
+import ModelIO
 import XCTest
 @testable import VulpesMesh
 
@@ -37,14 +38,14 @@ final class VulpesMeshTests: XCTestCase {
 
     func testMeshExportFormatsAndScaling() throws {
         let exporter = MeshExportService()
-        let sourceURL = tempDir.appendingPathComponent("source.usdz")
+        let sourceURL = tempDir.appendingPathComponent("source.\(MeshExportService.preferredModelExtension)")
         let sourceStats = try exporter.createSampleMesh(at: sourceURL)
 
         XCTAssertGreaterThan(sourceStats.vertexCount, 0)
         XCTAssertGreaterThan(sourceStats.triangleCount, 0)
         XCTAssertGreaterThan(sourceStats.fileSizeBytes, 0)
 
-        for format in [ExportFormat.obj, .ply, .stl, .usdz] {
+        for format in ExportFormat.allCases where MDLAsset.canExportFileExtension(format.fileExtension) {
             let destURL = tempDir.appendingPathComponent("exported.\(format.fileExtension)")
             let options = ExportOptions(
                 format: format,

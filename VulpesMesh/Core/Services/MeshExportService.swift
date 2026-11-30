@@ -44,7 +44,8 @@ public struct MeshExportService: Sendable {
         let childMeshes = collectMeshes(from: asset)
         for mesh in childMeshes {
             totalVertices += mesh.vertexCount
-            for case let submesh as MDLSubmesh in (mesh.submeshes ?? []) {
+            let submeshes = (mesh.submeshes as? [MDLSubmesh]) ?? []
+            for submesh in submeshes {
                 switch submesh.geometryType {
                 case .triangles:
                     totalTriangles += submesh.indexCount / 3
@@ -125,15 +126,24 @@ public struct MeshExportService: Sendable {
         return destinationURL
     }
 
-    /// Generates a procedural calibration mesh (faceted icosahedron + pedestal) for Simulator & tests.
+    /// Preferred on-disk extension for primary scan models (USDZ when ModelIO can write it).
+    public static var preferredModelExtension: String {
+        if MDLAsset.canExportFileExtension("usdz") { return "usdz" }
+        if MDLAsset.canExportFileExtension("usdc") { return "usdc" }
+        return "obj"
+    }
+
+    /// Generates a procedural calibration mesh (faceted sphere) for Simulator & tests.
     public func createSampleMesh(at destinationURL: URL) throws -> MeshStats {
         let allocator = MDLMeshBufferDataAllocator()
-        let icosahedron = MDLMesh.newIcosahedron(
-            withRadius: 0.25,
+        let sphere = MDLMesh(
+            sphereWithExtent: SIMD3<Float>(0.5, 0.5, 0.5),
+            segments: SIMD2<UInt32>(24, 24),
             inwardNormals: false,
+            geometryType: .triangles,
             allocator: allocator
         )
-        icosahedron.name = "VulpesCalibrationCore"
+        sphere.name = "VulpesCalibrationCore"
 
         let material = MDLMaterial(name: "FoxAmber", scatteringFunction: MDLPhysicallyPlausibleScatteringFunction())
         let baseColorProp = MDLMaterialProperty(
@@ -147,12 +157,13 @@ public struct MeshExportService: Sendable {
         material.setProperty(roughnessProp)
         material.setProperty(metallicProp)
 
-        for case let submesh as MDLSubmesh in (icosahedron.submeshes ?? []) {
+        let submeshes = (sphere.submeshes as? [MDLSubmesh]) ?? []
+        for submesh in submeshes {
             submesh.material = material
         }
 
         let asset = MDLAsset(bufferAllocator: allocator)
-        asset.add(icosahedron)
+        asset.add(sphere)
 
         let parentDir = destinationURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)

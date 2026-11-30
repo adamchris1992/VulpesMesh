@@ -22,6 +22,8 @@ public final class ObjectCaptureManager: ObservableObject {
     @Published public private(set) var metrics = CaptureQualityMetrics()
     @Published public private(set) var isOverObject = false
     @Published public private(set) var feedbackMessage: String = "Point camera at the object"
+    /// True once ObjectCaptureSession has fully finished writing images to disk.
+    @Published public private(set) var captureFinished = false
 
     #if !targetEnvironment(simulator)
     @Published public private(set) var session: ObjectCaptureSession?
@@ -63,6 +65,7 @@ public final class ObjectCaptureManager: ObservableObject {
         newSession.start(imagesDirectory: imagesDirectory, configuration: config)
         self.session = newSession
         self.currentPass = 1
+        self.captureFinished = false
         self.stage = .ready
 
         observeSession(newSession)
@@ -140,6 +143,12 @@ public final class ObjectCaptureManager: ObservableObject {
         #if targetEnvironment(simulator)
         stage = .failed("On-device PhotogrammetrySession requires a physical iOS 17+ device.")
         #else
+        // Release the capture session before reconstruction to free camera & memory.
+        stateObservationTask?.cancel()
+        feedbackObservationTask?.cancel()
+        shotObservationTask?.cancel()
+        session = nil
+
         photogrammetryTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -211,6 +220,7 @@ public final class ObjectCaptureManager: ObservableObject {
                 case .finishing:
                     self.stage = .finishingCapture
                 case .completed:
+                    self.captureFinished = true
                     self.stage = .finishingCapture
                 case .failed(let error):
                     self.stage = .failed(error.localizedDescription)
@@ -264,13 +274,9 @@ public final class ObjectCaptureManager: ObservableObject {
     }
 
     private static func mapDetail(_ detail: ReconstructionDetail) -> PhotogrammetrySession.Request.Detail {
-        switch detail {
-        case .preview: return .preview
-        case .reduced: return .reduced
-        case .medium: return .medium
-        case .full: return .full
-        case .raw: return .raw
-        }
+        // iOS on-device PhotogrammetrySession supports the `.reduced` detail level.
+        // Higher levels are reserved for a future Mac / cloud processing path.
+        return .reduced
     }
 
     private static func stageDescription(for progress: Double) -> String {

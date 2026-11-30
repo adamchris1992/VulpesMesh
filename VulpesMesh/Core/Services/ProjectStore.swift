@@ -87,7 +87,7 @@ public final class ProjectStore: ObservableObject {
     @discardableResult
     public func createDemoProject(name: String = "Vulpes Calibration Core") throws -> ScanProject {
         var project = try createProject(name: name, mode: .objectCapture, detail: .medium)
-        let modelFile = "model.usdz"
+        let modelFile = "model.\(MeshExportService.preferredModelExtension)"
         let dest = projectDirectory(for: project.id).appendingPathComponent(modelFile)
         let stats = try exporter.createSampleMesh(at: dest)
         project.modelFileName = modelFile

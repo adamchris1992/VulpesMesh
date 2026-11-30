@@ -16,20 +16,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Xcode
+      - name: Toolchain info
         run: |
           xcodebuild -version
-          xcrun simctl list runtimes
+          swift --version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install tools
+        run: |
+          brew install xcodegen
+          which xcbeautify || brew install xcbeautify
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build for iOS Simulator & Run Tests
+      - name: Resolve Simulator
+        id: sim
         run: |
-          SIMULATOR_ID=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh | python3 -c "
+          SIM_ID=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh 2>/dev/null | python3 -c "
           import re, sys
           for line in sys.stdin:
               if 'platform:iOS Simulator' in line and 'iPhone' in line:
@@ -38,17 +41,58 @@ jobs:
                       print(m.group(1).strip())
                       sys.exit(0)
           ")
-          echo "Using Simulator: $SIMULATOR_ID"
-          xcodebuild test \
+          echo "Using Simulator: $SIM_ID"
+          echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Build for testing (Simulator)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
             -project VulpesMesh.xcodeproj \
             -scheme VulpesMesh \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            CODE_SIGNING_ALLOWED=NO
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }},arch=arm64" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | xcbeautify --renderer github-actions
 
-      - name: Build Generic iOS Device (Archive Verification, Unsigned)
+      - name: Run unit tests (Simulator)
         run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project VulpesMesh.xcodeproj \
+            -scheme VulpesMesh \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }},arch=arm64" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | xcbeautify --renderer github-actions
+
+      - name: Build for physical iOS device (unsigned)
+        if: always()
+        run: |
+          set -o pipefail
           xcodebuild build \
             -project VulpesMesh.xcodeproj \
             -scheme VulpesMesh \
             -destination "generic/platform=iOS" \
-            CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath DerivedDataDevice \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | xcbeautify --renderer github-actions
+
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          APP=$(find DerivedDataDevice/Build/Products/Debug-iphoneos -maxdepth 1 -name "VulpesMesh.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry VulpesMesh-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VulpesMesh-unsigned-ipa
+          path: VulpesMesh-unsigned.ipa
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: "*.log"

@@ -80,13 +80,14 @@ public struct ReconstructionView: View {
             Button {
                 startReconstruction()
             } label: {
-                Text("Build 3D Model")
+                Text(manager.captureFinished ? "Build 3D Model" : "Saving captured images…")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14))
+                    .background(manager.captureFinished ? Color.accentColor : Color.gray, in: RoundedRectangle(cornerRadius: 14))
                     .foregroundStyle(.white)
             }
+            .disabled(!manager.captureFinished)
         }
     }
 

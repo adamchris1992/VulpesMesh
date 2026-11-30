@@ -163,9 +163,10 @@ public struct LiDARRoomScanView: View {
                 mode: .lidarRoom,
                 detail: .full
             )
-            let dest = store.projectDirectory(for: project.id).appendingPathComponent("model.usdz")
+            let modelFile = "model.\(MeshExportService.preferredModelExtension)"
+            let dest = store.projectDirectory(for: project.id).appendingPathComponent(modelFile)
             let stats = try manager.saveCapturedMesh(to: dest)
-            project.modelFileName = "model.usdz"
+            project.modelFileName = modelFile
             project.status = .completed
             project.stats = stats
             store.update(project)

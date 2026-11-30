@@ -23,12 +23,12 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
 
     public func startScanning(in arView: ARView) {
         self.arView = arView
-        arView.session.delegate = self
 
         #if targetEnvironment(simulator)
         statusMessage = "LiDAR SceneReconstruction requires a physical LiDAR device."
         isScanning = false
         #else
+        arView.session.delegate = self
         guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) ||
               ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) else {
             statusMessage = "LiDAR scanner is not available on this device."
@@ -60,16 +60,20 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
 
     public func toggleOverlay() {
         showMeshOverlay.toggle()
+        #if !targetEnvironment(simulator)
         guard let arView else { return }
         if showMeshOverlay {
             arView.debugOptions.insert(.showSceneUnderstanding)
         } else {
             arView.debugOptions.remove(.showSceneUnderstanding)
         }
+        #endif
     }
 
     public func stopScanning() {
+        #if !targetEnvironment(simulator)
         arView?.session.pause()
+        #endif
         isScanning = false
         statusMessage = "Scan paused"
     }
