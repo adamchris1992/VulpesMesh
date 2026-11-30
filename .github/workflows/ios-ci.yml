@@ -16,10 +16,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Check Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
+          xcrun simctl list runtimes
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -29,15 +29,14 @@ jobs:
 
       - name: Build for iOS Simulator & Run Tests
         run: |
-          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)
-          for runtime, devs in sorted(data['devices'].items(), reverse=True):
-              if 'iOS' in runtime:
-                  for d in devs:
-                      if 'iPhone' in d['name'] and d['isAvailable']:
-                          print(d['udid'])
-                          sys.exit(0)
+          SIMULATOR_ID=$(xcodebuild -showdestinations -project VulpesMesh.xcodeproj -scheme VulpesMesh | python3 -c "
+          import re, sys
+          for line in sys.stdin:
+              if 'platform:iOS Simulator' in line and 'iPhone' in line:
+                  m = re.search(r'id:([^,}]+)', line)
+                  if m:
+                      print(m.group(1).strip())
+                      sys.exit(0)
           ")
           echo "Using Simulator: $SIMULATOR_ID"
           xcodebuild test \
