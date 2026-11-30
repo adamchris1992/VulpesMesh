@@ -2,8 +2,8 @@ import ARKit
 import RealityKit
 import SwiftUI
 
-/// Guided 3-pass Object Capture screen with AR camera preview, turning orbital wheel,
-/// auto/manual high-res capture, and on-device reconstruction trigger.
+/// Guided 3-pass Object Capture screen with top telemetry HUD, unobstructed turning orbital wheel,
+/// Auto/Manual shutter slider, pass redo, and optional object-flip pass set.
 public struct ObjectCaptureFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: ProjectStore
@@ -34,14 +34,21 @@ public struct ObjectCaptureFlowView: View {
                     centerReticle
                 }
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     topBar
-                    Spacer()
+
                     CaptureHUDView(
                         metrics: manager.metrics,
                         feedbackMessage: manager.feedbackMessage,
                         passNumber: activePassNumber
                     )
+
+                    Spacer()
+
+                    if case .awaitingFlipDecision = manager.stage {
+                        flipDecisionCard
+                    }
+
                     bottomControls
                 }
                 .padding(.vertical, 12)
@@ -92,7 +99,7 @@ public struct ObjectCaptureFlowView: View {
 
             Spacer()
 
-            Text(scanName)
+            Text(manager.wheelState.flipSet > 1 ? "Set \(manager.wheelState.flipSet) • \(scanName)" : scanName)
                 .font(.headline)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -102,7 +109,11 @@ public struct ObjectCaptureFlowView: View {
             Spacer()
 
             Button {
-                manager.resetScan()
+                if case .capturing = manager.stage {
+                    manager.redoCurrentPass()
+                } else {
+                    manager.resetScan()
+                }
             } label: {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.headline)
@@ -110,6 +121,7 @@ public struct ObjectCaptureFlowView: View {
                     .padding(10)
                     .background(.black.opacity(0.55), in: Circle())
             }
+            .accessibilityLabel("Redo Pass")
         }
         .padding(.horizontal)
     }
@@ -120,6 +132,50 @@ public struct ObjectCaptureFlowView: View {
             .background(Circle().fill(.white.opacity(0.15)))
             .frame(width: 24, height: 24)
             .allowsHitTesting(false)
+    }
+
+    private var flipDecisionCard: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(Color.accentColor)
+
+            Text("All 3 Angles Complete")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.white)
+
+            Text("Flip the object upside-down to scan another 3-angle set for the bottom, or finish now to combine and build your 3D model.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.85))
+                .multilineTextAlignment(.center)
+
+            HStack(spacing: 12) {
+                Button {
+                    manager.startFlippedPassSet()
+                } label: {
+                    Label("Flip & Scan", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+
+                Button {
+                    manager.finishAfterPasses()
+                } label: {
+                    Label("Finish", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(.white.opacity(0.2), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .padding(20)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 24)
     }
 
     @ViewBuilder
@@ -136,99 +192,53 @@ public struct ObjectCaptureFlowView: View {
                     .background(Color.accentColor, in: Capsule())
                     .foregroundStyle(.white)
             }
-            .padding(.top, 8)
+            .padding(.bottom, 8)
 
         case .capturing:
-            VStack(spacing: 12) {
-                HStack(alignment: .center, spacing: 16) {
-                    // Shot counter (bottom-left, matching diagnostic layout)
-                    VStack(spacing: 3) {
-                        Image(systemName: "photo.stack")
-                            .font(.subheadline)
-                            .foregroundStyle(.white)
-                        Text("\(manager.metrics.capturedShots)/\(manager.metrics.recommendedMinShots)")
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 68)
+            VStack(spacing: 14) {
+                // Unobstructed turning orbital wheel
+                OrbitalWheelView(wheelState: manager.wheelState, diameter: 140)
 
-                    Spacer()
-
-                    // Turning orbital wheel (bottom-center)
-                    OrbitalWheelView(wheelState: manager.wheelState)
-
-                    Spacer()
-
-                    // Auto toggle + Manual Shutter (bottom-right)
-                    HStack(spacing: 10) {
-                        Button {
-                            manager.isAutoCaptureEnabled.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("A")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.black)
-                                    .frame(width: 16, height: 16)
-                                    .background(manager.isAutoCaptureEnabled ? Color.white : Color.gray, in: Circle())
-                                Text("Auto")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(
-                                manager.isAutoCaptureEnabled ? Color.black.opacity(0.65) : Color.black.opacity(0.35),
-                                in: Capsule()
-                            )
-                        }
-
-                        Button {
-                            manager.captureManualPhoto()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .strokeBorder(.white, lineWidth: 2.5)
-                                    .frame(width: 44, height: 44)
-                                Circle()
-                                    .fill(.white)
-                                    .frame(width: 34, height: 34)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-
-                // Pass progression / finish controls
+                // Auto / Manual shutter slider + Manual shutter button + optional early Finish
                 HStack(spacing: 14) {
-                    Button {
-                        manager.advanceToNextPass()
-                    } label: {
-                        Label(
-                            manager.wheelState.currentPass.next != nil ? "Next Angle" : "Complete Scan",
-                            systemImage: manager.wheelState.currentPass.next != nil ? "chevron.right.circle" : "checkmark.circle"
-                        )
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .foregroundStyle(.white)
+                    Picker("Shutter Mode", selection: $manager.isAutoCaptureEnabled) {
+                        Text("Auto").tag(true)
+                        Text("Manual").tag(false)
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                    .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+
+                    Button {
+                        manager.captureManualPhoto()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .strokeBorder(.white, lineWidth: 2.5)
+                                .frame(width: 48, height: 48)
+                            Circle()
+                                .fill(.white)
+                                .frame(width: 38, height: 38)
+                        }
+                    }
+                    .accessibilityLabel("Take Photo")
 
                     if manager.metrics.capturedShots >= 12 {
                         Button {
-                            manager.finishCapture()
-                            showReconstructionSheet = true
+                            manager.finishAfterPasses()
                         } label: {
-                            Label("Finish Now", systemImage: "cube.fill")
-                                .font(.caption.weight(.semibold))
+                            Label("Finish", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 10)
                                 .background(Color.accentColor, in: Capsule())
                                 .foregroundStyle(.white)
                         }
                     }
                 }
+                .padding(.horizontal, 18)
             }
+            .padding(.bottom, 6)
 
         case .finishingCapture:
             Button {
@@ -241,7 +251,7 @@ public struct ObjectCaptureFlowView: View {
                     .background(Color.accentColor, in: Capsule())
                     .foregroundStyle(.white)
             }
-            .padding(.top, 8)
+            .padding(.bottom, 8)
 
         default:
             EmptyView()

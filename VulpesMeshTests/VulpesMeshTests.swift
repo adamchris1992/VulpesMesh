@@ -113,5 +113,15 @@ final class VulpesMeshTests: XCTestCase {
 
         wheel.advanceToNextPass()
         XCTAssertTrue(wheel.allPassesComplete)
+
+        // Redo pass clears current pass coverage; flipped set increments flipSet and resets to eyeLevel
+        wheel.redoCurrentPass()
+        XCTAssertFalse(wheel.allPassesComplete)
+        XCTAssertTrue(wheel.coveredSectors.isEmpty)
+
+        wheel.startFlippedSet()
+        XCTAssertEqual(wheel.flipSet, 2)
+        XCTAssertEqual(wheel.currentPass, .eyeLevel)
+        XCTAssertFalse(wheel.allPassesComplete)
     }
 }

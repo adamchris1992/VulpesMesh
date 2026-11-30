@@ -11,6 +11,7 @@ public enum CaptureFlowStage: Equatable {
     case idle
     case ready
     case capturing(pass: Int)
+    case awaitingFlipDecision
     case finishingCapture
     case reconstructing(progress: Double, stageLabel: String)
     case completed(URL)
@@ -34,6 +35,8 @@ public final class ObjectCaptureManager: ObservableObject {
     private var photogrammetryTask: Task<Void, Never>?
     private var isCapturingFrame = false
     private var targetCenter: SIMD3<Float>?
+    private var totalShotSequence: Int = 0
+    private var currentPassShotURLs: [URL] = []
     private let ciContext = CIContext()
 
     #if !targetEnvironment(simulator)
@@ -59,6 +62,8 @@ public final class ObjectCaptureManager: ObservableObject {
         self.captureFinished = false
         self.didCompleteAllPasses = false
         self.targetCenter = nil
+        self.totalShotSequence = 0
+        self.currentPassShotURLs.removeAll()
 
         #if targetEnvironment(simulator)
         stage = .failed("Object Capture requires a physical iPhone/iPad with ARKit (iOS 17+).")
@@ -91,6 +96,7 @@ public final class ObjectCaptureManager: ObservableObject {
         }
         #endif
         wheelState.reset()
+        currentPassShotURLs.removeAll()
         didCompleteAllPasses = false
         stage = .capturing(pass: wheelState.currentPass.rawValue)
         feedbackMessage = wheelState.currentPass.instruction
@@ -98,9 +104,13 @@ public final class ObjectCaptureManager: ObservableObject {
 
     public func advanceToNextPass() {
         wheelState.advanceToNextPass()
+        currentPassShotURLs.removeAll()
         if wheelState.allPassesComplete {
-            didCompleteAllPasses = true
-            finishCapture()
+            stage = .awaitingFlipDecision
+            feedbackMessage = "3-angle set complete"
+            #if !targetEnvironment(simulator)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
         } else {
             stage = .capturing(pass: wheelState.currentPass.rawValue)
             feedbackMessage = wheelState.currentPass.instruction
@@ -108,6 +118,37 @@ public final class ObjectCaptureManager: ObservableObject {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             #endif
         }
+    }
+
+    public func startFlippedPassSet() {
+        #if !targetEnvironment(simulator)
+        if let frame = arSession.currentFrame {
+            targetCenter = Self.estimateTargetCenter(from: frame)
+        }
+        #endif
+        wheelState.startFlippedSet()
+        currentPassShotURLs.removeAll()
+        stage = .capturing(pass: wheelState.currentPass.rawValue)
+        feedbackMessage = wheelState.currentPass.instruction
+    }
+
+    public func redoCurrentPass() {
+        for url in currentPassShotURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        metrics.capturedShots = max(0, metrics.capturedShots - currentPassShotURLs.count)
+        currentPassShotURLs.removeAll()
+        wheelState.redoCurrentPass()
+        stage = .capturing(pass: wheelState.currentPass.rawValue)
+        feedbackMessage = wheelState.currentPass.instruction
+        #if !targetEnvironment(simulator)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    public func finishAfterPasses() {
+        didCompleteAllPasses = true
+        finishCapture()
     }
 
     public func captureManualPhoto() {
@@ -246,10 +287,22 @@ public final class ObjectCaptureManager: ObservableObject {
             feedbackMessage = "Camera tracking unavailable"
         }
 
-        if let lightEstimate = frame.lightEstimate, lightEstimate.ambientIntensity < 250 {
-            metrics.exposureBiasEV = -1.6
-            if trackingNormal {
-                feedbackMessage = "Low light — add illumination if possible"
+        if let lightEstimate = frame.lightEstimate {
+            if lightEstimate.ambientIntensity < 250 {
+                metrics.exposureBiasEV = -1.6
+                if trackingNormal {
+                    feedbackMessage = "Low light"
+                }
+            } else if lightEstimate.ambientIntensity > 3500 {
+                metrics.exposureBiasEV = 1.6
+                if trackingNormal {
+                    feedbackMessage = "Too bright"
+                }
+            } else {
+                metrics.exposureBiasEV = 0.0
+                if trackingNormal, case .capturing = stage {
+                    feedbackMessage = wheelState.currentPass.instruction
+                }
             }
         } else {
             metrics.exposureBiasEV = 0.0
@@ -301,8 +354,8 @@ public final class ObjectCaptureManager: ObservableObject {
         guard !isCapturingFrame, let imagesDirectory else { return }
         isCapturingFrame = true
 
-        let shotIndex = metrics.capturedShots + 1
-        let fileURL = imagesDirectory.appendingPathComponent(String(format: "shot_%04d.jpg", shotIndex))
+        totalShotSequence += 1
+        let fileURL = imagesDirectory.appendingPathComponent(String(format: "shot_%04d.jpg", totalShotSequence))
 
         arSession.captureHighResolutionFrame { [weak self] frame, error in
             guard let self else { return }
@@ -342,6 +395,7 @@ public final class ObjectCaptureManager: ObservableObject {
                     guard saved else { return }
 
                     self.metrics.capturedShots += 1
+                    self.currentPassShotURLs.append(fileURL)
                     self.lastShotPulse += 1
 
                     let passFull = self.wheelState.recordShot(at: angleDegrees)

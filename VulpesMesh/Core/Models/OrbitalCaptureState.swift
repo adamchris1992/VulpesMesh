@@ -35,6 +35,7 @@ public enum CaptureElevationPass: Int, CaseIterable, Equatable, Sendable {
 public struct OrbitalWheelState: Equatable, Sendable {
     public let sectorCount: Int
     public let completionThreshold: Int
+    public private(set) var flipSet: Int = 1
     public private(set) var currentPass: CaptureElevationPass = .eyeLevel
     public private(set) var currentAngleDegrees: Double = 0
     public private(set) var coveredSectors: Set<Int> = []
@@ -97,7 +98,7 @@ public struct OrbitalWheelState: Equatable, Sendable {
         return isCurrentPassFull
     }
 
-    /// Advances to the next elevation pass, or marks all passes complete after High Angle.
+    /// Advances to the next elevation pass, or marks the 3-pass set complete after High Angle.
     public mutating func advanceToNextPass() {
         if let next = currentPass.next {
             currentPass = next
@@ -107,7 +108,22 @@ public struct OrbitalWheelState: Equatable, Sendable {
         }
     }
 
+    /// Clears coverage for the active pass so the user can redo it without losing earlier passes.
+    public mutating func redoCurrentPass() {
+        coveredSectors.removeAll()
+        allPassesComplete = false
+    }
+
+    /// Starts a new 3-pass set after flipping the object upside-down.
+    public mutating func startFlippedSet() {
+        flipSet += 1
+        currentPass = .eyeLevel
+        coveredSectors.removeAll()
+        allPassesComplete = false
+    }
+
     public mutating func reset() {
+        flipSet = 1
         currentPass = .eyeLevel
         currentAngleDegrees = 0
         coveredSectors.removeAll()
