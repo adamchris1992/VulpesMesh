@@ -37,6 +37,12 @@ public struct ReconstructionView: View {
             .padding(24)
             .navigationTitle("3D Reconstruction")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = true
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

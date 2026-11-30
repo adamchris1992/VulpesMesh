@@ -77,4 +77,41 @@ final class VulpesMeshTests: XCTestCase {
         XCTAssertEqual(metrics.sharpnessLevel, .warning)
         XCTAssertFalse(metrics.overallReady)
     }
+
+    func testOrbitalWheelRotationAndThreePassProgression() {
+        var wheel = OrbitalWheelState(sectorCount: 12, completionThreshold: 12)
+        XCTAssertEqual(wheel.currentPass, .eyeLevel)
+        XCTAssertFalse(wheel.allPassesComplete)
+
+        // Angle normalization and live rotation
+        wheel.updateAngle(degrees: -30)
+        XCTAssertEqual(wheel.currentAngleDegrees, 330, accuracy: 0.001)
+        XCTAssertEqual(wheel.sectorIndex(for: 359), 11)
+
+        // Auto-capture gating respects minInterval and already-covered sectors
+        let t0 = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(wheel.shouldAutoCapture(at: 0, now: t0, minInterval: 0.45))
+        wheel.recordShot(at: 0, now: t0)
+        XCTAssertFalse(wheel.shouldAutoCapture(at: 15, now: t0.addingTimeInterval(0.2), minInterval: 0.45))
+        XCTAssertFalse(wheel.shouldAutoCapture(at: 5, now: t0.addingTimeInterval(1.0), minInterval: 0.45))
+        XCTAssertTrue(wheel.shouldAutoCapture(at: 35, now: t0.addingTimeInterval(1.0), minInterval: 0.45))
+
+        // Fill Pass 1 (Eye Level) -> Pass 2 (Low Angle) -> Pass 3 (High Angle) -> Done
+        for i in 1..<12 {
+            let full = wheel.recordShot(at: Double(i) * 30.0, now: t0.addingTimeInterval(Double(i)))
+            XCTAssertEqual(full, i == 11)
+        }
+        XCTAssertTrue(wheel.isCurrentPassFull)
+
+        wheel.advanceToNextPass()
+        XCTAssertEqual(wheel.currentPass, .lowAngle)
+        XCTAssertTrue(wheel.coveredSectors.isEmpty)
+
+        wheel.advanceToNextPass()
+        XCTAssertEqual(wheel.currentPass, .highAngle)
+        XCTAssertFalse(wheel.allPassesComplete)
+
+        wheel.advanceToNextPass()
+        XCTAssertTrue(wheel.allPassesComplete)
+    }
 }

@@ -35,6 +35,13 @@ public struct LiDARRoomScanView: View {
                 .padding(.vertical, 14)
             }
             .navigationBarHidden(true)
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = true
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+                manager.stopScanning()
+            }
             .alert("Scan Error", isPresented: .constant(errorMessage != nil)) {
                 Button("OK") { errorMessage = nil }
             } message: {
