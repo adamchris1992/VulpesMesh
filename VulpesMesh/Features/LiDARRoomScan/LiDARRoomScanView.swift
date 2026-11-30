@@ -190,31 +190,33 @@ public struct LiDARRoomScanView: View {
     private func saveScan() {
         isSaving = true
         manager.stopScanning()
-        var createdProject: ScanProject?
-        do {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MMM d, HH:mm"
-            var project = try store.createProject(
-                name: "Room \(formatter.string(from: Date()))",
-                mode: .lidarRoom,
-                detail: .full
-            )
-            createdProject = project
-            let modelFile = "model.\(MeshExportService.preferredModelExtension)"
-            let dest = store.projectDirectory(for: project.id).appendingPathComponent(modelFile)
-            let stats = try manager.saveCapturedMesh(to: dest)
-            project.modelFileName = modelFile
-            project.status = .completed
-            project.stats = stats
-            store.update(project)
-            isSaving = false
-            savedProject = project
-        } catch {
-            if let createdProject {
-                store.delete(createdProject)
+        Task {
+            var createdProject: ScanProject?
+            do {
+                let formatter = DateFormatter()
+                formatter.dateFormat = "MMM d, HH:mm"
+                var project = try store.createProject(
+                    name: "Room \(formatter.string(from: Date()))",
+                    mode: .lidarRoom,
+                    detail: .full
+                )
+                createdProject = project
+                let modelFile = "model.\(MeshExportService.preferredModelExtension)"
+                let dest = store.projectDirectory(for: project.id).appendingPathComponent(modelFile)
+                let stats = try await manager.saveCapturedMesh(to: dest)
+                project.modelFileName = modelFile
+                project.status = .completed
+                project.stats = stats
+                store.update(project)
+                isSaving = false
+                savedProject = project
+            } catch {
+                if let createdProject {
+                    store.delete(createdProject)
+                }
+                errorMessage = error.localizedDescription
+                isSaving = false
             }
-            errorMessage = error.localizedDescription
-            isSaving = false
         }
     }
 }
