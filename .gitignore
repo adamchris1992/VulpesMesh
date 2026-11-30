@@ -1,0 +1,7 @@
+# Xcode / XcodeGen generated artifacts
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+.DS_Store
+xcuserdata/
