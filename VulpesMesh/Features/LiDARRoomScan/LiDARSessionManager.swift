@@ -215,10 +215,8 @@ public final class LiDARSessionManager: NSObject, ObservableObject, ARSessionDel
             return MeshStats(
                 vertexCount: mergedVertices.count,
                 triangleCount: mergedIndices.count / 3,
+                boundingBoxMeters: Vec3(extents),
                 fileSizeBytes: fileSize,
-                boundingWidthMeters: extents.x,
-                boundingHeightMeters: extents.y,
-                boundingDepthMeters: extents.z,
                 hasTextures: false,
                 hasClassifications: hasClassifications
             )
