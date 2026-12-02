@@ -1,4 +1,4 @@
-name: VulpesMesh iOS CI
+name: VulpesMesh iOS Build, Sign & Test
 
 on:
   push:
@@ -7,13 +7,22 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
-jobs:
-  build-and-test:
-    name: Build & Test (iOS 17+)
-    runs-on: macos-15-intel
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
+env:
+  PROJECT_NAME: VulpesMesh
+  SCHEME_NAME: VulpesMesh
+  BUNDLE_ID: com.vulpes.vulpesmesh
+
+jobs:
+  build-and-sign:
+    name: Build, Test & Sign IPA (iOS 17+)
+    runs-on: macos-15-intel
+    timeout-minutes: 25
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Toolchain info
@@ -21,12 +30,12 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Install tools
+      - name: Install XcodeGen & xcbeautify
         run: |
           brew install xcodegen
           which xcbeautify || brew install xcbeautify
 
-      - name: Generate Xcode project
+      - name: Generate Xcode Project
         run: xcodegen generate
 
       - name: Resolve Simulator
@@ -49,56 +58,111 @@ jobs:
           echo "Using destination: $DEST"
           echo "dest=$DEST" >> "$GITHUB_OUTPUT"
 
-      - name: Build for testing (Simulator)
+      - name: Build & Run Unit Tests
         run: |
           set -o pipefail
-          xcodebuild build-for-testing \
-            -project VulpesMesh.xcodeproj \
-            -scheme VulpesMesh \
-            -destination "${{ steps.sim.outputs.dest }}" \
-            -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | xcbeautify --renderer github-actions
-
-      - name: Run unit tests (Simulator)
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building \
-            -project VulpesMesh.xcodeproj \
-            -scheme VulpesMesh \
+          xcodebuild test \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
             -destination "${{ steps.sim.outputs.dest }}" \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | xcbeautify --renderer github-actions
 
-      - name: Build for physical iOS device (unsigned)
-        if: always()
+      - name: Import Apple Signing Certificate & Provisioning Profile
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/build_certificate.p12"
+          PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+
+          # Extract Provisioning Profile UUID and Team ID
+          security cms -D -i "$PP_PATH" > "$RUNNER_TEMP/profile.plist"
+          PP_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist")
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PP_UUID".mobileprovision
+
+          # Create temporary keychain
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Import .p12 into temporary keychain
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          echo "PP_UUID=$PP_UUID" >> "$GITHUB_ENV"
+          echo "TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
+
+      - name: Archive & Export Signed .ipa
         run: |
           set -o pipefail
-          xcodebuild build \
-            -project VulpesMesh.xcodeproj \
-            -scheme VulpesMesh \
+          xcodebuild archive \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            -configuration Release \
             -destination "generic/platform=iOS" \
-            -derivedDataPath DerivedDataDevice \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee device.log | xcbeautify --renderer github-actions
+            -archivePath "build/${PROJECT_NAME}.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Development" \
+            PROVISIONING_PROFILE_SPECIFIER="$PP_UUID" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" 2>&1 | tee archive.log | xcbeautify --renderer github-actions
 
-      - name: Package unsigned IPA
-        if: success()
-        run: |
-          APP=$(find DerivedDataDevice/Build/Products/Debug-iphoneos -maxdepth 1 -name "VulpesMesh.app" | head -1)
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry VulpesMesh-unsigned.ipa Payload
+          cat <<EOF > "$RUNNER_TEMP/ExportOptions.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>development</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PP_UUID}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
 
-      - name: Upload unsigned IPA
-        if: success()
+          xcodebuild -exportArchive \
+            -archivePath "build/${PROJECT_NAME}.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "build/export" 2>&1 | tee export.log | xcbeautify --renderer github-actions
+
+      - name: Upload Signed .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VulpesMesh-unsigned-ipa
-          path: VulpesMesh-unsigned.ipa
+          name: ${{ env.PROJECT_NAME }}-signed-ipa
+          path: build/export/*.ipa
+          if-no-files-found: error
 
-      - name: Upload build logs
-        if: always()
+      - name: Upload Build Logs
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
           path: "*.log"
+
+      - name: Clean Up Keychain & Provisioning Profile
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/build_certificate.p12" \
+                "$RUNNER_TEMP/build_pp.mobileprovision" \
+                "$RUNNER_TEMP/profile.plist" \
+                "$RUNNER_TEMP/ExportOptions.plist"
+          rm -f ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision || true

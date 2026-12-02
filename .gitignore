@@ -6,4 +6,9 @@ build/
 .DS_Store
 xcuserdata/
 
+# Apple signing & local logs
+*.key
+*.cer
+*.p12
+*.mobileprovision
 conversation_history.txt
